@@ -24,6 +24,8 @@ ENV NODE_ENV=production \
 # 复制构建输入：前端静态资源 + 服务端模块 + 自托管适配器。
 COPY package.json ./
 COPY build.mjs ./
+# site.json 决定页面里的站点地址（OG/分享卡/在线版链接），必须在镜像内可见。
+COPY site.json ./
 COPY dist ./dist
 COPY server ./server
 COPY deploy ./deploy
