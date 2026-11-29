@@ -1,4 +1,4 @@
-import test from 'node:test';
+﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import '../dist/profile.js';
 import '../dist/duel-rules.js';
@@ -26,16 +26,21 @@ function bucket(){
   };
 }
 const jpeg=new Uint8Array([0xFF,0xD8,0xFF,0xE0,0,0x10,0x4A,0x46,0x49,0x46]);
-const sleep=ms=>new Promise(done=>setTimeout(done,ms));
 const request=(url,{method='POST',headers={},body}={})=>new Request(url,{method,headers,body});
 
 test('quota counters stop at the limit and reopen after the window',async()=>{
   const env={BUCKET:bucket()};
-  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:40}),true);
-  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:40}),true);
-  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:40}),false);
-  await sleep(60);
-  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:40}),true);
+  // A 10 minute window cannot expire halfway through the test, so the limit
+  // assertion stays true on a slow CI runner.
+  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:600000}),true);
+  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:600000}),true);
+  assert.equal(await takeQuota(env,'ip:1.2.3.4',2,{windowMs:600000}),false);
+  // Reopening is decided by the stored deadline, so seed it instead of sleeping.
+  const storeKey='quota/v1/ip:5.6.7.8';
+  await env.BUCKET.put(storeKey,JSON.stringify({n:2,until:Date.now()-1000}));
+  assert.equal(await takeQuota(env,'ip:5.6.7.8',2,{windowMs:600000}),true);
+  await env.BUCKET.put(storeKey,JSON.stringify({n:2,until:Date.now()+60000}));
+  assert.equal(await takeQuota(env,'ip:5.6.7.8',2,{windowMs:600000}),false);
 });
 
 test('guard scopes anonymous callers per address and falls back to a shared bucket',async()=>{
