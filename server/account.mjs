@@ -129,3 +129,74 @@ export async function accountGarden(request,env){
     return send({version:saved.httpEtag,seeds:design.seeds,discovered:design.discovered});
   }catch{return send({error:'同步服务暂不可用，请稍后重试。'},503)}
 }
+
+// 花园搬家：把整座花园导成一个 JSON 文件，换服务器/换域名时在新站导入。
+// 导出只包含账号自己的记录与布置（礼物属于好友关系，留在原服务器）。
+export async function exportGarden(request,env){
+  const reply=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie',...headers}});
+  try{
+    if(request.method!=='GET')return reply({error:'请求方式有误。'},405);
+    const user=await currentUser(request,env);
+    if(!user)return reply({error:'请先登录账号。'},401);
+    const object=await env.BUCKET.get('gardens/v1/'+encodeURIComponent(user.id)+'.json');
+    const garden=GardenLayout.unpack(object?await object.json():[]);
+    const payload={
+      format:'flora-garden',formatVersion:1,exportedAt:new Date().toISOString(),
+      user:{name:user.name},
+      garden:{records:garden.records,design:garden.design}
+    };
+    const filename='campus-flora-'+encodeURIComponent(user.name)+'.json';
+    return new Response(JSON.stringify(payload),{headers:{
+      'Content-Type':'application/json; charset=utf-8',
+      'Cache-Control':'private, no-store','Vary':'Cookie',
+      'Content-Disposition':'attachment; filename="'+filename+'"'
+    }});
+  }catch{return reply({error:'导出服务暂不可用，请稍后重试。'},503)}
+}
+// 导入是"合并"而不是覆盖：同 uid 的记录以文件为准，新记录追加，布置装饰按 uid 合并，
+// 最后仍然走正常的 PUT 保存路径（尺寸校验、成长进度保护、版本冲突都复用）。
+export async function importGarden(request,env){
+  const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'private, no-store','Vary':'Cookie'}});
+  try{
+    if(request.method!=='POST')return reply({error:'请求方式有误。'},405);
+    const user=await currentUser(request,env);
+    if(!user)return reply({error:'请先登录账号。'},401);
+    if(!sameOrigin(request,env))return reply({error:'请求来源不匹配。'},403);
+    if(!request.headers.get('content-type')?.startsWith('application/json'))return reply({error:'需要 JSON 文件。'},415);
+    const maxBytes=16*1024*1024;
+    if(Number(request.headers.get('content-length'))>maxBytes)return reply({error:'文件超过 16 MB。'},413);
+    const buffer=await request.arrayBuffer();
+    if(buffer.byteLength>maxBytes)return reply({error:'文件超过 16 MB。'},413);
+    let payload;try{payload=JSON.parse(new TextDecoder().decode(buffer))}catch{return reply({error:'文件不是有效的 JSON。'},400)}
+    const incoming=payload&&typeof payload==='object'?(payload.garden||payload):null;
+    if(!incoming||!Array.isArray(incoming.records)||incoming.records.length>800||incoming.records.some(record=>!record||typeof record!=='object'))return reply({error:'文件里没有可用的花园记录。'},400);
+    const objectKey='gardens/v1/'+encodeURIComponent(user.id)+'.json';
+    const doc=await env.BUCKET.get(objectKey);
+    const current=GardenLayout.unpack(doc?await doc.json():[]);
+    const byUid=new Map(current.records.map(record=>[record.uid,record]));
+    for(const record of incoming.records){if(typeof record.uid==='string'&&record.uid)byUid.set(record.uid,record)}
+    const sourceDesign=incoming.design&&typeof incoming.design==='object'?incoming.design:null;
+    const decorations=[...current.design.decorations];
+    if(sourceDesign&&Array.isArray(sourceDesign.decorations)){
+      const known=new Set(decorations.map(item=>item&&item.uid));
+      for(const item of sourceDesign.decorations){if(item&&typeof item==='object'&&typeof item.uid==='string'&&!known.has(item.uid)){decorations.push(item);known.add(item.uid)}}
+    }
+    const design={...current.design,decorations};
+    if(!current.records.length&&!current.design.decorations.length&&sourceDesign){
+      for(const field of ['scene','weather','effect'])if(typeof sourceDesign[field]==='string')design[field]=sourceDesign[field];
+    }
+    const synthetic=new Request(new URL('/api/account',request.url),{
+      method:'PUT',
+      headers:{
+        'content-type':'application/json',
+        'Origin':request.headers.get('Origin')||new URL(request.url).origin,
+        'Cookie':request.headers.get('Cookie')||''
+      },
+      body:JSON.stringify({owner:user.id,version:doc?.httpEtag||'new',records:[...byUid.values()],design})
+    });
+    const saved=await accountGarden(synthetic,env);
+    if(!saved.ok)return saved;
+    const data=await saved.json();
+    return reply({ok:true,version:data.version,imported:incoming.records.length,records:[...byUid.values()].length});
+  }catch{return reply({error:'导入服务暂不可用，请稍后重试。'},503)}
+}

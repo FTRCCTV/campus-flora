@@ -35,6 +35,44 @@ const Phenology=(()=>{
     return [...rows.values()].map(row=>({...row,spots:[...row.spots],months:row.months.slice(),active:row.months.some(Boolean)}))
       .sort((a,b)=>b.count-a.count||b.active-a.active||a.name.localeCompare(b.name,'zh'));
   }
+  // 二十四节气（公历近似日期）。物候看的是植物，节气给的是农时参照，
+  // 两者放在一起，校园里的观察就有了"农大"的时间坐标。
+  const solarTerms=[
+    {name:'小寒',month:1,day:5,hint:'看常绿树与越冬芽'},
+    {name:'大寒',month:1,day:20,hint:'记录冬天还挂着的果实'},
+    {name:'立春',month:2,day:4,hint:'留意最早膨大的芽'},
+    {name:'雨水',month:2,day:19,hint:'雨后看苔藓与地被'},
+    {name:'惊蛰',month:3,day:5,hint:'虫醒，适合找虫媒花'},
+    {name:'春分',month:3,day:20,hint:'校园花期开始密集'},
+    {name:'清明',month:4,day:4,hint:'一年里最适合拍花的时候'},
+    {name:'谷雨',month:4,day:20,hint:'看新叶与花序'},
+    {name:'立夏',month:5,day:5,hint:'记录树冠郁闭度'},
+    {name:'小满',month:5,day:21,hint:'麦类灌浆，适合记录禾草'},
+    {name:'芒种',month:6,day:5,hint:'收麦种豆的农时'},
+    {name:'夏至',month:6,day:21,hint:'正午影子最短，记录向阳面'},
+    {name:'小暑',month:7,day:7,hint:'看耐旱植物怎么过夏'},
+    {name:'大暑',month:7,day:23,hint:'早晚观察，避开正午'},
+    {name:'立秋',month:8,day:7,hint:'果实开始着色'},
+    {name:'处暑',month:8,day:23,hint:'记录早熟的果实'},
+    {name:'白露',month:9,day:7,hint:'叶面露水，适合拍微距'},
+    {name:'秋分',month:9,day:23,hint:'秋色开始，记录叶色'},
+    {name:'寒露',month:10,day:8,hint:'看叶色变化与落叶'},
+    {name:'霜降',month:10,day:23,hint:'记录最后一次花期'},
+    {name:'立冬',month:11,day:7,hint:'看宿存果实与冬芽'},
+    {name:'小雪',month:11,day:22,hint:'常绿与落叶的对比'},
+    {name:'大雪',month:12,day:7,hint:'雪后记录枝条形态'},
+    {name:'冬至',month:12,day:22,hint:'一年里白昼最短'}
+  ];
+  function termFor(date=new Date()){
+    const source=date instanceof Date&&!Number.isNaN(date.getTime())?date:new Date();
+    const month=source.getMonth()+1,day=source.getDate();
+    let current=solarTerms[solarTerms.length-1];
+    for(const term of solarTerms){
+      if(term.month<month||(term.month===month&&term.day<=day))current=term;
+      else break;
+    }
+    return current;
+  }
   function summarize(records,{month=new Date().getMonth()+1}={}){
     const rows=bySpecies(records);
     const seen=new Set();
@@ -47,7 +85,8 @@ const Phenology=(()=>{
     const records=readGarden();
     const summary=summarize(records);
     const header=monthNames.map(name=>'<span'+(monthNames.indexOf(name)+1===summary.month?' class="phenoNow"':'')+'>'+name+'</span>').join('');
-    show('<div class="body phenoPanel"><div class="eyebrow">PHENOLOGY</div><h2>校园物候日历</h2><p>用你手记里的观察日期，排出一株植物在校园里被记录到的月份。记录越多，色调越深。</p><p class="phenoSummary" role="status">共 '+summary.records+' 条记录 · '+summary.species+' 个物种 · 本月有记录的物种 '+summary.current+' 个</p><div class="phenoGrid">'+header+'</div><div id="phenoRows"></div><p class="phenoNote">物候不等于花期，它只反映"被记录到"的月份；同一物种多观察几次，日历会更准。</p></div>');
+    const term=termFor();
+    show('<div class="body phenoPanel"><div class="eyebrow">PHENOLOGY</div><h2>校园物候日历</h2><p>用你手记里的观察日期，排出一株植物在校园里被记录到的月份。记录越多，色调越深。</p><p class="phenoTerm" role="status">当前节气 · '+term.name+'（'+term.month+' 月 '+term.day+' 日前后） · 建议：'+term.hint+'</p><p class="phenoSummary" role="status">共 '+summary.records+' 条记录 · '+summary.species+' 个物种 · 本月有记录的物种 '+summary.current+' 个</p><div class="phenoGrid">'+header+'</div><div id="phenoRows"></div><p class="phenoNote">物候不等于花期，它只反映"被记录到"的月份；同一物种多观察几次，日历会更准。节气日期为公历近似值。</p></div>');
     const rows=$('phenoRows'),months=document.querySelector('.phenoGrid');
     const info=document.createElement('p');info.setAttribute('role','status');info.className='monthReadout';months.after(info);
     for(const [index,label] of Array.from(months.children).entries()){
@@ -87,7 +126,7 @@ const Phenology=(()=>{
       rows.append(line);
     }
   }
-  return {monthNames,monthOf,bySpecies,summarize,openPanel};
+  return {monthNames,monthOf,bySpecies,summarize,solarTerms,termFor,openPanel};
 })();
 globalThis.Phenology=Phenology;
 globalThis.openPhenology=()=>Phenology.openPanel();

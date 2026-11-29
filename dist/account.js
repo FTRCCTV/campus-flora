@@ -161,7 +161,7 @@ function accountPanel(){
   const guestDesign=localDocument().design;
   const importCount=GardenLayout.discoveries(pending,gardenAccount.design.discovered).length;
   const localDecor=guestDesign.decorations.filter(p=>GardenLayout.unlocked(p.kind,importCount)&&!gardenAccount.design.decorations.some(d=>d.uid===p.uid));
-  show('<div class="body accountPanel"><h2>'+esc(user.name)+'</h2><h3>账号花园</h3><p>已保存 '+gardenAccount.records.length+' 条观察。种植、调整和移除均同步到此账号。</p><h3>本机记录</h3><p>'+ (pending.length||localDecor.length?'可导入 '+pending.length+' 条本机观察和 '+localDecor.length+' 件装饰。位置冲突时会自动挪开。':'没有待导入的本机记录。')+'</p><button class="primary" id="importGarden">导入本机花园</button><p role="status" id="accountFeedback"></p><button class="light" id="changePassword">修改密码</button><button class="light" id="endSession">退出账号</button></div>');
+  show('<div class="body accountPanel"><h2>'+esc(user.name)+'</h2><h3>账号花园</h3><p>已保存 '+gardenAccount.records.length+' 条观察。种植、调整和移除均同步到此账号。</p><h3>本机记录</h3><p>'+ (pending.length||localDecor.length?'可导入 '+pending.length+' 条本机观察和 '+localDecor.length+' 件装饰。位置冲突时会自动挪开。':'没有待导入的本机记录。')+'</p><button class="primary" id="importGarden">导入本机花园</button><p role="status" id="accountFeedback"></p><button class="light" id="exportGarden">导出花园</button><button class="light" id="importGardenFile">导入花园文件</button><button class="light" id="changePassword">修改密码</button><button class="light" id="endSession">退出账号</button><input type="file" accept="application/json,.json" hidden id="gardenFileInput"></div>');
   const unsynced=pendingGarden();
   if(unsynced){
     const status=$('accountFeedback'),button=document.createElement('button');
@@ -180,6 +180,36 @@ function accountPanel(){
     }
   }
   $('changePassword').onclick=passwordPanel;
+  // 换服务器时用这两个按钮把花园带走：导出是一份 JSON，导入会按 uid 合并。
+  $('exportGarden').onclick=async event=>{
+    const button=event.currentTarget;button.disabled=true;
+    try{
+      const res=await fetch('/api/account/export',{credentials:'same-origin',cache:'no-store'});
+      if(!res.ok)throw Error('导出失败，请稍后重试。');
+      const blob=await res.blob(),url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download='植迹花园-'+user.name+'.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      $('accountFeedback').textContent='已导出花园文件，换服务器后在新站用「导入花园文件」恢复。';
+    }catch(e){$('accountFeedback').textContent=e.message}
+    finally{button.disabled=false}
+  };
+  $('importGardenFile').onclick=()=>$('gardenFileInput').click();
+  $('gardenFileInput').onchange=async event=>{
+    const file=event.target.files[0];event.target.value='';if(!file)return;
+    const feedback=$('accountFeedback');
+    try{
+      const parsed=JSON.parse(await file.text()),garden=parsed&&parsed.garden?parsed.garden:parsed;
+      if(!garden||!Array.isArray(garden.records))throw Error('这个文件里没有植迹花园记录。');
+      if(!confirm('导入 '+garden.records.length+' 条观察？同 uid 的记录会用文件里的版本替换，其余保留。'))return;
+      feedback.textContent='正在导入…';
+      const res=await fetch('/api/account/import',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({garden}),signal:AbortSignal.timeout(60000)});
+      const data=await res.json();
+      if(!res.ok)throw Error(data.error||'导入失败。');
+      await refreshAccount();
+      if(modal.open)accountPanel();
+      toast('已导入花园，现在共有 '+data.records+' 条记录。');
+    }catch(e){feedback.textContent=e.message}
+  };
   $('endSession').onclick=async event=>{
     const button=event.currentTarget;button.disabled=true;
     try{

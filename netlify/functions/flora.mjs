@@ -1,5 +1,5 @@
 import {publicAuth,authJson} from '../../server/auth.mjs';
-import {accountGarden} from '../../server/account.mjs';
+import {accountGarden,exportGarden,importGarden} from '../../server/account.mjs';
 import {friendsApi} from '../../server/friends.mjs';
 import {giftsApi} from '../../server/gifts.mjs';
 import {duelApi,duelFaction,duelStream} from '../../server/duel.mjs';
@@ -21,6 +21,8 @@ export default async function flora(request,context){
     const req=new Request(request,{headers});
     if(pathname.startsWith('/api/auth/'))return await publicAuth(req,env,pathname.slice(10));
     if(pathname==='/api/account/parts')return await uploadGarden(req,env);
+    if(pathname==='/api/account/export')return await exportGarden(req,env);
+    if(pathname==='/api/account/import')return await importGarden(req,env);
     if(pathname==='/api/account')return req.method==='GET'?await readGarden(req,env):await accountGarden(req,env);
     if(pathname==='/api/friends')return await friendsApi(req,env);
     if(pathname==='/api/gifts')return await giftsApi(req,env);

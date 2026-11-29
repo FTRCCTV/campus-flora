@@ -90,3 +90,15 @@ test('phenology buckets observations per species and month',()=>{
   assert.equal(summary.current,2);
   assert.equal(summary.records,5);
 });
+
+test('solar terms cover the year and pick the term in effect',()=>{
+  assert.equal(phenology.solarTerms.length,24);
+  assert.equal(phenology.termFor(new Date(2026,0,4)).name,'冬至');
+  assert.equal(phenology.termFor(new Date(2026,0,5)).name,'小寒');
+  assert.equal(phenology.termFor(new Date(2026,2,4)).name,'雨水');
+  assert.equal(phenology.termFor(new Date(2026,2,5)).name,'惊蛰');
+  assert.equal(phenology.termFor(new Date(2026,10,22)).name,'小雪');
+  assert.equal(phenology.termFor(new Date(2026,11,21)).name,'大雪');
+  assert.equal(phenology.termFor(new Date(2026,11,22)).name,'冬至');
+  assert.ok(phenology.termFor(new Date(2026,6,10)).hint.length>0);
+});
