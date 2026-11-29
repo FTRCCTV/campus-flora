@@ -107,6 +107,9 @@ docker run -d --name flora \
 | `DEEPSEEK_API_KEY` | 空 | DeepSeek 密钥。不配时 `/api/model`、`/api/duel` 的体系判定返回 503，其余功能正常。 |
 | `PASSWORD_ROUNDS` | `100000` | PBKDF2 轮数，范围 100000–1000000。调高后老账号下次登录自动迁移；不要低于默认值。 |
 | `REGISTER_DAILY_LIMIT` | `200` | 全站每天最多注册数（防把服务当免费图床）。 |
+| `DUEL_TURN_SECONDS` | `60` | 在线对局每方行动时限（5–3600 秒），超时判负并落库。 |
+| `DUEL_WAIT_SECONDS` | `600` | 发起对局等待应战的时限，过期房间自动作废。 |
+| `DUEL_STREAM_MS` | `20000` | SSE 单条连接寿命；到期由浏览器自动重连。调小可减少长连接占用。 |
 | `FLORA_TRUST_PROXY` | 关 | `1` = 信任反代：取 `X-Forwarded-For` **最后一跳**作为访客地址。不开启时会忽略所有来源头，匿名限流退化为 `unknown` 单桶。单层反代场景开启。 |
 | `FLORA_LOG` | 关 | `1` = 每个请求打一行 `method path status ms`，排障用。 |
 
@@ -133,6 +136,7 @@ flora.example.com {
 ```
 
 * Caddy 会自动带上 `X-Forwarded-For`、`Host`，并把真实访客地址追加在队尾。
+* 在线对战用 SSE 推送（`/api/duel/stream`）。Caddy 默认不缓冲、可直接透传；**用 nginx 时**要在 `location /api/` 加 `proxy_buffering off; proxy_read_timeout 60s;`，否则推送会被攒到最后一次性发出，看起来又像 3 秒轮询。
 * 容器/进程启动时务必同时配 `PUBLIC_ORIGIN=https://flora.example.com`
   和 `FLORA_TRUST_PROXY=1`。
 * `request_body max_size 20MB`：花园同步上限是 16 MiB，识别照片 4 MB；

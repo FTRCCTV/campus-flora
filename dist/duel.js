@@ -1,4 +1,5 @@
 const duelState={mode:'local',scope:null,friend:'',room:null,ticket:0,busy:false,timer:0,local:null};
+let duelClockTimer=0,duelFeed=null,duelFeedErrors=0;
 const duelTypes=ButterflyDuel.types,duelGlyph={plain:'🌱',nectar:'✿',wind:'❋',vine:'❧',breaker:'⛏'};
 const duelSamples=[['nectar','花引'],['wind','风播'],['vine','蔓生'],['breaker','破障']].map(([type,name])=>({type,key:'sample-'+type,name:name+'演习牌'}));
 const factionJobs=new Map(),factionMemory=new Map();
@@ -95,7 +96,7 @@ function renderDeckPrep(){
 }
 function duelMsg(msg){$('duelMessage').textContent=msg}
 function leaveDuel(){
-  clearTimeout(duelState.timer);
+  stopDuelFeed();
   if(duelState.scope!==null){duelState.ticket++;duelState.busy=false;duelState.scope=null}
 }
 function openDuel(){
@@ -130,7 +131,11 @@ function renderDuel(){
   $('duelAbility').textContent=duelTypes[card.type][1]+' '+cooling;
   $('duelTurn').textContent=online&&!room?'在线花友对局':online&&room.status==='waiting'?'等待花友入局':online&&room.status==='done'&&s.winner===null?'邀请已取消':
     s.winner!==null?(s.winner+1)+'P 获胜 · '+ButterflyDuel.sides[s.winner]:'第 '+s.round+' 轮 · '+(s.turn+1)+'P 行动';
+  if(online&&room&&room.status==='done'&&room.reason==='timeout')$('duelTurn').textContent+=' · 超时判负';
+  else if(online&&room&&room.status==='done'&&room.reason==='expired')$('duelTurn').textContent='邀约已过期';
+  $('duelTurn').dataset.base=$('duelTurn').textContent;
   $('duelRibbon').textContent=$('duelTurn').textContent;
+  paintDuelClock();
   $('duelLast').textContent=(online&&room?'你是 '+(room.seat+1)+'P。':'')+(s?s.last.join(' ／ '):'双方选择彼此的花友房，一方发起，另一方应战。');
   $('duelLink').hidden=!online||!room||room.status==='done';
   $('duelNew').hidden=online;$('duelPass').disabled=!play;
@@ -175,10 +180,51 @@ async function duelPlay(pass,cell){
     ButterflyDuel.play(board,card,cell);storePractice();duelMsg('');renderDuel();
   }catch(e){duelMsg(e.message)}
 }
-function pollDuel(){
+function pollDuel(){stopDuelFeed();startDuelFeed()}
+function duelFeedWanted(){return location.hash==='#duel'&&duelState.mode==='online'&&!!duelState.friend&&!document.hidden}
+function stopDuelFeed(){
   clearTimeout(duelState.timer);
-  if(location.hash==='#duel'&&duelState.mode==='online'&&duelState.friend)
-    duelState.timer=setTimeout(()=>document.hidden?pollDuel():roomCall(),3000);
+  if(duelFeed){try{duelFeed.close()}catch{}duelFeed=null}
+}
+function scheduleDuelPoll(ms){
+  clearTimeout(duelState.timer);
+  if(!duelFeedWanted())return;
+  duelState.timer=setTimeout(()=>{if(duelFeedWanted())void roomCall()},Math.max(250,ms));
+}
+// 即时推送：SSE 一有变化就推一帧；断线时先退回快速轮询，浏览器会自动重连 SSE。
+function startDuelFeed(){
+  if(!duelFeedWanted()){stopDuelFeed();return}
+  if(duelFeed)return;
+  if(typeof EventSource==='undefined'||fileDemo){scheduleDuelPoll(600);return}
+  const source=new EventSource('/api/duel/stream?friend='+encodeURIComponent(duelState.friend));
+  duelFeed=source;duelFeedErrors=0;
+  source.onopen=()=>{duelFeedErrors=0;clearTimeout(duelState.timer)};
+  source.onmessage=event=>{
+    let data;try{data=JSON.parse(event.data)}catch{return}
+    if(!data||!data.room)return;
+    duelFeedErrors=0;
+    const previous=duelState.room;
+    if(previous&&data.room.match===previous.match&&data.room.rev<previous.rev)return;
+    duelState.room=data.room;renderDuel();
+  };
+  source.onerror=()=>{
+    if(duelFeed!==source||!duelFeedWanted())return;
+    if(++duelFeedErrors>=4){stopDuelFeed();scheduleDuelPoll(700);return}
+    scheduleDuelPoll(400*duelFeedErrors);
+  };
+}
+function paintDuelClock(){
+  clearInterval(duelClockTimer);
+  const room=duelState.room;
+  if(duelState.mode!=='online'||!room||room.status!=='playing'||!Number.isFinite(room.deadline))return;
+  const tick=()=>{
+    const turn=$('duelTurn');
+    if(!turn||!duelState.room||duelState.room.status!=='playing'){clearInterval(duelClockTimer);return}
+    const left=Math.max(0,Math.ceil((duelState.room.deadline-Date.now())/1000));
+    const text=(turn.dataset.base||turn.textContent)+' · 剩余 '+left+'s';
+    turn.textContent=text;$('duelRibbon').textContent=text;
+  };
+  tick();duelClockTimer=setInterval(tick,250);
 }
 async function roomCall(action,extra={}){
   if(!duelState.friend||duelState.mode!=='online'||action&&duelState.busy)return;
@@ -197,7 +243,7 @@ async function roomCall(action,extra={}){
   finally{if(ticket===duelState.ticket){duelState.busy=false;renderDuel();pollDuel()}}
 }
 async function duelMode(online){
-  ++duelState.ticket;clearTimeout(duelState.timer);duelState.room=null;duelState.friend='';duelState.busy=false;
+  ++duelState.ticket;stopDuelFeed();duelState.room=null;duelState.friend='';duelState.busy=false;
   $('duelHand').value='basic';duelState.mode=online?'online':'local';duelMsg('');$('duelFriends').replaceChildren();renderDuel();
   if(!online)return;
   if(!gardenAccount.user){duelMsg(localGardenOnly?'在线花友对战请打开网站并登录。':'登录后即可邀请已添加的花友。');return}
@@ -246,3 +292,9 @@ function initDuel(){
     storePractice();duelMsg('');renderDuel();
   };
 }
+// 标签页隐藏时断开 SSE（省连接与流量），回来时立即拉一次最新房间再重连。
+document.addEventListener('visibilitychange',()=>{
+  if(location.hash!=='#duel'||duelState.mode!=='online')return;
+  if(document.hidden)stopDuelFeed();
+  else{void roomCall();startDuelFeed()}
+});

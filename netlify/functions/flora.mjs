@@ -2,7 +2,7 @@ import {publicAuth,authJson} from '../../server/auth.mjs';
 import {accountGarden} from '../../server/account.mjs';
 import {friendsApi} from '../../server/friends.mjs';
 import {giftsApi} from '../../server/gifts.mjs';
-import {duelApi,duelFaction} from '../../server/duel.mjs';
+import {duelApi,duelFaction,duelStream} from '../../server/duel.mjs';
 import {identify} from '../../server/identify.mjs';
 import {modelPlant} from '../../server/model.mjs';
 import {storage} from '../storage.mjs';
@@ -24,6 +24,7 @@ export default async function flora(request,context){
     if(pathname==='/api/account')return req.method==='GET'?await readGarden(req,env):await accountGarden(req,env);
     if(pathname==='/api/friends')return await friendsApi(req,env);
     if(pathname==='/api/gifts')return await giftsApi(req,env);
+    if(pathname==='/api/duel/stream')return await duelStream(req,env);
     if(pathname==='/api/duel')return await duelApi(req,env);
     if(pathname==='/api/faction')return await duelFaction(req,env);
     return authJson({error:'接口不存在。'},404);

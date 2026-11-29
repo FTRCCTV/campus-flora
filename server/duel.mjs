@@ -78,7 +78,51 @@ function duelView(room,user){
   if(!room)return null;
   const {plan,...board}=room.board;
   const seat=room.players.indexOf(user.id);
-  return {match:room.match,rev:room.rev,seat,status:room.status,deck:room.decks?.[seat]||null,board};
+  return {match:room.match,rev:room.rev,seat,status:room.status,deck:room.decks?.[seat]||null,board,
+    deadline:Number.isFinite(room.deadline)?room.deadline:null,reason:room.reason||null,
+    turnSeconds:Number.isFinite(room.turnSeconds)?room.turnSeconds:null};
+}
+const clockSeconds=(env,key,fallback)=>{
+  const value=Number(env&&env[key]);
+  return Number.isFinite(value)&&value>=5&&value<=3600?value:fallback;
+};
+function armClock(env,room){
+  const seconds=clockSeconds(env,'DUEL_TURN_SECONDS',60);
+  room.turnSeconds=seconds;room.deadline=Date.now()+seconds*1000;
+  return room;
+}
+function armWaiting(env,room){
+  const seconds=clockSeconds(env,'DUEL_WAIT_SECONDS',600);
+  room.turnSeconds=seconds;room.deadline=Date.now()+seconds*1000;
+  return room;
+}
+async function writeRoom(env,path,room,doc){
+  const saved=await env.BUCKET.put(path,JSON.stringify(room),{onlyIf:new Headers(doc&&doc.httpEtag?{'If-Match':doc.httpEtag}:{'If-None-Match':'*'})});
+  return saved?{room,doc:saved}:null;
+}
+// 超时判负是"惰性结算"：任何一次读房间或推送心跳发现期限已过，就地把对局结掉。
+// 这样在 Cloudflare Worker / Netlify Functions 这类没有常驻定时器的环境也能成立。
+async function settleRoom(env,path,doc,room){
+  if(!room)return {room:null,doc};
+  if(room.status==='done')return {room,doc};
+  if(!Number.isFinite(room.deadline)){
+    if(room.status==='playing')armClock(env,room);else if(room.status==='waiting')armWaiting(env,room);
+    const written=await writeRoom(env,path,room,doc);
+    return written?{room:written.room,doc:written.doc}:{room,doc};
+  }
+  if(Date.now()<=room.deadline)return {room,doc};
+  const wasPlaying=room.status==='playing';
+  room.status='done';room.reason=wasPlaying?'timeout':'expired';room.deadline=null;
+  if(wasPlaying){
+    room.board.winner=1-(room.board.turn??0);
+    room.board.last=['超时判负。'];
+  }else if(room.board)room.board.last=['邀约已过期。'];
+  room.rev=(room.rev||0)+1;
+  const written=await writeRoom(env,path,room,doc);
+  if(written)return {room:written.room,doc:written.doc};
+  // 另一台设备先结算了：以存储里的结果为准。
+  const fresh=await env.BUCKET.get(path);
+  return {room:fresh?await fresh.json():room,doc:fresh||doc};
 }
 export async function duelApi(request,env){
   try{
@@ -88,13 +132,15 @@ export async function duelApi(request,env){
     if(!id||id.length>80)return authJson({error:'请选择一位花友。'},400);
     const edge=await env.DB.prepare('SELECT * FROM garden_friends WHERE id=? AND accepted=1 AND (sender=? OR recipient=?)').bind(id,user.id,user.id).first();
     if(!edge)return authJson({error:'需要双方先成为花友。'},403);
-    const path='duel/rooms/v1/'+encodeURIComponent(id)+'.json',doc=await env.BUCKET.get(path);
-    let room=doc?await doc.json():null;
+    const path='duel/rooms/v1/'+encodeURIComponent(id)+'.json';
+    let doc=await env.BUCKET.get(path),room=doc?await doc.json():null;
     if(room?.board&&(!Array.isArray(room.board.forecast)||(room.board.winner===null&&room.board.routeRules!==3))){
       let seed=2166136261;
       for(const ch of room.match+':'+room.rev)seed=Math.imul(seed^ch.charCodeAt(0),16777619);
       ButterflyDuel.planFlight(room.board,()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296));
     }
+    const settled=await settleRoom(env,path,doc,room);
+    room=settled.room;doc=settled.doc;
     if(request.method==='GET')return authJson({room:duelView(room,user)});
     if(request.method!=='POST'||!sameOrigin(request,env))return authJson({error:'请求不符。'},403);
     const data=await request.json().catch(()=>null);
@@ -103,12 +149,13 @@ export async function duelApi(request,env){
     if(data.action==='invite'&&(!room||room.status==='done')){
       let deck;try{deck=await lockDuelDeck(env,user,data.deck)}catch(e){return authJson({error:e.message},400)}
       room={match:crypto.randomUUID(),rev:0,players:[user.id,other],decks:[deck,null],status:'waiting',board:ButterflyDuel.create()};
+      armWaiting(env,room);
     }else if(room?.status==='waiting'&&data.action==='join'&&room.players[1]===user.id){
       if(room.decks){try{room.decks[1]=await lockDuelDeck(env,user,data.deck)}catch(e){return authJson({error:e.message},400)}}
-      room.status='playing';
+      room.status='playing';armClock(env,room);
     }else if(room&&data.action==='end'&&room.status!=='done'){
       if(room.status==='playing')room.board.winner=1-room.players.indexOf(user.id);
-      room.status='done';room.board.forecast=[];room.board.plan=[];room.board.last=['对局已结束。'];
+      room.status='done';room.reason='manual';room.deadline=null;room.board.forecast=[];room.board.plan=[];room.board.last=['对局已结束。'];
     }else if(room?.status==='playing'&&data.action==='play'&&room.players[room.board.turn]===user.id){
       try{
         if(data.key!==null&&(typeof data.key!=='string'||!data.key||data.key.length>160))throw Error('植物无效。');
@@ -116,11 +163,63 @@ export async function duelApi(request,env){
         if(data.key!==null&&!card)throw Error('本局没有携带这株植物。');
         ButterflyDuel.play(room.board,card,data.cell);
       }catch(e){return authJson({error:e.message},400)}
-      if(room.board.winner!==null)room.status='done';
+      if(room.board.winner!==null){room.status='done';room.deadline=null}
+      else armClock(env,room);
     }else return authJson({error:'当前无法执行这一步。'},409);
     room.rev++;
     const saved=await env.BUCKET.put(path,JSON.stringify(room),{onlyIf:new Headers(doc?{'If-Match':doc.httpEtag}:{'If-None-Match':'*'})});
     if(!saved)return authJson({error:'另一方刚刚行动，请查看最新棋盘。'},409);
     return authJson({room:duelView(room,user)});
   }catch{return authJson({error:'暂时无法连接棋局，请稍后重试。'},503)}
+}
+// Server-Sent Events：房间一有变化就推一帧，客户端不必再每 3 秒轮询。
+// 单条连接有寿命上限（默认 20s），到期由浏览器自动重连，避免在无状态的函数平台上
+// 长期占用连接；断线期间客户端退回快速轮询。
+export async function duelStream(request,env){
+  try{
+    if(request.method!=='GET')return authJson({error:'请求方式有误。'},405);
+    const user=await currentUser(request,env);
+    if(!user)return authJson({error:'请先登录植迹账号。'},401);
+    const url=new URL(request.url),id=url.searchParams.get('friend');
+    if(!id||id.length>80)return authJson({error:'请选择一位花友。'},400);
+    const edge=await env.DB.prepare('SELECT * FROM garden_friends WHERE id=? AND accepted=1 AND (sender=? OR recipient=?)').bind(id,user.id,user.id).first();
+    if(!edge)return authJson({error:'需要双方先成为花友。'},403);
+    const path='duel/rooms/v1/'+encodeURIComponent(id)+'.json';
+    const lifetime=Math.max(1000,Math.min(60000,Number(env&&env.DUEL_STREAM_MS)||20000));
+    const tick=Math.max(150,Math.min(2000,Number(env&&env.DUEL_STREAM_TICK_MS)||350));
+    const encoder=new TextEncoder();
+    let closed=false;
+    const finish=()=>{closed=true};
+    if(request.signal)request.signal.addEventListener('abort',finish);
+    const stream=new ReadableStream({
+      async start(controller){
+        let last='';
+        const send=(text)=>{
+          if(closed)return false;
+          try{controller.enqueue(encoder.encode(text));return true}catch{closed=true;return false}
+        };
+        const emit=async()=>{
+          const doc=await env.BUCKET.get(path);
+          let room=doc?await doc.json():null;
+          if(room){const settled=await settleRoom(env,path,doc,room);room=settled.room}
+          const payload=JSON.stringify({room:duelView(room,user)});
+          if(payload===last)return false;
+          last=payload;
+          return send('data: '+payload+'\n\n');
+        };
+        send('retry: 1500\n: connected\n\n');
+        try{await emit()}catch{}
+        const end=Date.now()+lifetime;
+        while(!closed&&Date.now()<end){
+          await new Promise(done=>setTimeout(done,tick));
+          if(closed)break;
+          try{await emit()}catch{}
+          if(!send(': ping\n\n'))break;
+        }
+        try{controller.close()}catch{}
+      },
+      cancel(){closed=true}
+    });
+    return new Response(stream,{headers:{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store, no-transform','vary':'Cookie','x-accel-buffering':'no'}});
+  }catch{return authJson({error:'推送服务暂不可用，请稍后重试。'},503)}
 }
