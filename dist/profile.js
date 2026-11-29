@@ -162,7 +162,7 @@ const floraSpecies = [
   'viola philippica|紫花地丁|flower|l:lanceolate a:bas m:t f:cup/5 i:solitary b:violet ct:white h:.62 w:1.3|没有地上茎，叶全部基生，叶柄上部有狭翅。花紫堇色，下方花瓣有细管状的距。',
   'viola prionantha|早开堇菜|flower|l:oval a:bas m:t f:cup/5 i:solitary b:violet ct:white h:.62|叶长圆状卵形，基部微心形或截形，比紫花地丁的叶宽。花期更早。',
   'viola tricolor|三色堇|flower|l:oval a:alt m:t f:cup/5 i:solitary b:violet ct:gold h:.65|一朵花上常有紫、白、黄三种颜色，侧方花瓣基部有须毛。',
-  'bellis perennis|雏菊|flower|l:spoon a:bas m:s f:daisy/16 i:solitary b:ivory h:.72 s:.85 n:7|叶基生，匙形。头状花序单生在花葶顶端，外圈是舌状花，中间是黄色管状花。',
+  'bellis perennis|雏菊|flower|l:spoon a:bas m:s f:daisy/16 i:solitary b:ivory ct:gold h:.72 s:.85 n:7|叶基生，匙形。头状花序单生在花葶顶端，外圈是舌状花，中间是黄色管状花。',
   'mentha canadensis|薄荷|herb|l:oval a:opp m:t i:none|茎四棱形，叶对生，揉碎有清凉香气。小花在叶腋处聚成轮伞花序。',
   'echeveria elegans|月影|rosette|l:succulent a:bas i:none g:sage|肥厚的叶片一圈圈排列成紧凑的莲座，叶面有一层白粉。',
   'helianthus annuus|向日葵|flower|l:heart a:alt m:t f:daisy/20 i:solitary b:yellow ct:brown h:1.4 n:3 w:1.1|巨大的“花”其实是头状花序：外圈舌状花不结实，中间密集的管状花结出瘦果。',
@@ -205,7 +205,9 @@ const floraAliases = {
   'pharbitis nil':'ipomoea nil','pharbitis purpurea':'ipomoea purpurea','sedum aizoon':'phedimus aizoon',
   'buxus microphylla':'buxus sinica',
   'mentha haplocalyx':'mentha canadensis',
-  'petunia atkinsiana':'petunia hybrida','dendranthema morifolium':'chrysanthemum morifolium'
+  'petunia atkinsiana':'petunia hybrida','dendranthema morifolium':'chrysanthemum morifolium',
+  // Pl@ntNet/POWO 对常见蒲公英给出的不同学名，统一到图鉴里的蒲公英条目。
+  'taraxacum officinale':'taraxacum mongolicum','taraxacum campylodes':'taraxacum mongolicum','taraxacum vulgare':'taraxacum mongolicum'
 };
 // Genus priors: 'form|traits'. The species model overrides these.
 const floraGenera = {
